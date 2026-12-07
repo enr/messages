@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#
+# Deploys the current version to GitHub Packages.
+# Run by the "Publish Package" workflow on tags: it needs GITHUB_TOKEN and
+# GITHUB_REPOSITORY (owner/repo), both set by GitHub Actions.
+
+set -e
+
+tool_source="${BASH_SOURCE[0]}"
+while [ -h "$tool_source" ] ; do tool_source="$(readlink "$tool_source")"; done
+sdlc_dir="$( cd -P "$( dirname "$tool_source" )" && pwd )"
+prj_home="$( cd -P "$( dirname "$sdlc_dir" )" && pwd )"
+
+cd "${prj_home}"
+
+[[ -x ./mvnw ]] || {
+  echo 'No Maven wrapper executable: aborting'
+  exit 1
+}
+
+mvn_settings_path="${prj_home}/.mvn/settings-github.xml"
+[[ -e "$mvn_settings_path" ]] || {
+  echo "Maven settings file '${mvn_settings_path}' not found: aborting"
+  exit 1
+}
+
+[[ -n "$GITHUB_REPOSITORY" ]] || {
+  echo 'GITHUB_REPOSITORY not set (expected owner/repo): aborting'
+  exit 1
+}
+
+deploy_repository="github::https://maven.pkg.github.com/${GITHUB_REPOSITORY}"
+echo "Deploy to ${deploy_repository} using Maven settings '${mvn_settings_path}'"
+
+./mvnw --no-transfer-progress --batch-mode -s "$mvn_settings_path" deploy \
+    "-DaltDeploymentRepository=${deploy_repository}" \
+    "-DaltReleaseDeploymentRepository=${deploy_repository}"
