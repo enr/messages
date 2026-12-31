@@ -1,4 +1,4 @@
-package com.github.enr.messages;
+package io.github.enr.messages;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
