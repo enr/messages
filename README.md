@@ -44,14 +44,6 @@ Messages with arguments are formatted with `java.text.MessageFormat`, where an a
 Locales without a bundle are not resolved against the JVM default locale: enable
 `.withUseDefaultLocaleFallback(true)` to fall back to the locale set with `.withDefaultLocale(...)`.
 
-## Upgrading from 0.7.x
-
-Versions up to 0.7.2 are available only from JitPack, as `com.github.enr:messages`.
-Since 0.8.0 the library is on Maven Central with a new groupId and new packages:
-
-- groupId: `com.github.enr` is now `io.github.enr`
-- packages: `com.github.enr.messages` is now `io.github.enr.messages`
-
 ## Development
 
 Build:
