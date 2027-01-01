@@ -1,4 +1,4 @@
-package com.github.enr.messages;
+package io.github.enr.messages;
 
 @FunctionalInterface
 public interface MissingKeyStrategy {

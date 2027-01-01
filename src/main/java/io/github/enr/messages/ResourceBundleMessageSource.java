@@ -1,4 +1,4 @@
-package com.github.enr.messages;
+package io.github.enr.messages;
 
 import java.lang.System.Logger;
 import java.lang.invoke.MethodHandles;
