@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.text.MessageFormat;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.ListResourceBundle;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,6 +17,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -289,5 +296,88 @@ class ResourceBundleMessageSourceTest {
     assertTrue(latch.await(10, TimeUnit.SECONDS), "Threads did not complete in time");
     executor.shutdown();
     assertThat(seenValues).as("all threads must see the same value").hasSize(1).containsKey("bar");
+  }
+
+  @Test
+  void getAllMessagesIncludesDefaultLocaleWhenFallbackIsEnabled() {
+    ResourceBundleMessageSource source =
+        ResourceBundleMessageSource.forResource(RESOURCE_BUNDLE_NAME).withFallbackResource(FALLBACK_BUNDLE_NAME)
+            .withDefaultLocale(Locale.ENGLISH).withUseDefaultLocaleFallback(true).build();
+    Context italian = new Context(Locale.ITALIAN);
+    Map<String, String> messages = source.getAllMessagesKeyAndValue(italian);
+    assertThat(messages).containsEntry("english.only.key", "Only in English")
+        .containsEntry("deep.fallback.key", "Deep fallback value")
+        .containsEntry("test.message.both", "messages italiano")
+        .containsEntry("test.message.only-fallback", "fallback italiano");
+    messages.forEach((key, value) -> assertEquals(source.msg(key, italian), value));
+  }
+
+  @Test
+  void getAllMessagesExcludesDefaultLocaleWhenFallbackIsDisabled() {
+    assertThat(messageSource.getAllMessagesKeyAndValue(new Context(Locale.ITALIAN)))
+        .doesNotContainKey("english.only.key");
+  }
+
+  @Test
+  void mostSpecificBundleWinsAndInheritsFromItsParents() {
+    Locale.setDefault(Locale.ENGLISH);
+    ResourceBundleMessageSource source =
+        ResourceBundleMessageSource.forResource("messages.chain").withDefaultLocale(Locale.ENGLISH).build();
+    Context italy = new Context(Locale.ITALY);
+    assertEquals("region", source.msg("in.all", italy));
+    assertEquals("language", source.msg("in.language", italy));
+    assertEquals("base", source.msg("in.base", italy));
+    assertEquals("base", source.msg("in.all", new Context(Locale.FRENCH)));
+    assertThat(source.getAllMessagesKeyAndValue(italy)).containsOnly(Map.entry("in.all", "region"),
+        Map.entry("in.language", "language"), Map.entry("in.base", "base"));
+  }
+
+  @Test
+  void classBasedBundlesAreSupported() {
+    ResourceBundleMessageSource source =
+        ResourceBundleMessageSource.forResource(ClassBundle.class.getName()).withDefaultLocale(Locale.ENGLISH).build();
+    assertEquals("Hello Ann", source.msg("hello", "Ann"));
+  }
+
+  public static class ClassBundle extends ListResourceBundle {
+    @Override
+    protected Object[][] getContents() {
+      return new Object[][] {{"hello", "Hello {0}"}};
+    }
+  }
+
+  @Test
+  void cacheIsBounded() {
+    for (int i = 0; i < ResourceBundleMessageSource.MAX_CACHED_LOCALES + 10; i++) {
+      Context context = new Context(Locale.forLanguageTag("en-x-u" + i));
+      assertEquals("bar", messageSource.msg("test.foo", context));
+    }
+    assertThat(messageSource.cachedLocales()).isBetween(1, ResourceBundleMessageSource.MAX_CACHED_LOCALES);
+  }
+
+  @Test
+  void missingBundleWarningNamesTheBundle() {
+    Logger logger = Logger.getLogger(ResourceBundleMessageSource.class.getName());
+    List<String> logged = new ArrayList<>();
+    Handler handler = new Handler() {
+      @Override
+      public void publish(LogRecord r) {
+        logged
+            .add(r.getParameters() == null ? r.getMessage() : MessageFormat.format(r.getMessage(), r.getParameters()));
+      }
+
+      @Override
+      public void flush() {}
+
+      @Override
+      public void close() {}
+    };
+    logger.addHandler(handler);
+    try {
+      ResourceBundleMessageSource.forResource("messages.typo").withDefaultLocale(Locale.ENGLISH).build();
+    } finally {
+      logger.removeHandler(handler);
+    }
+    assertThat(logged).containsExactly("Main bundle 'messages.typo' not found for locale 'en'");
   }
 }

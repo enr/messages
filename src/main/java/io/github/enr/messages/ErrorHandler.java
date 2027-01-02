@@ -12,11 +12,12 @@ public interface ErrorHandler {
   String handleError(String key, Throwable throwable);
 
   /**
-   * Factory method for creating a default implementation of ErrorHandler.
+   * Factory method for creating a default implementation of ErrorHandler. The details of the error
+   * are logged, not returned, because the result is usually shown to the end user.
    *
-   * @return A default ErrorHandler that returns a generic error message.
+   * @return A default ErrorHandler that returns a placeholder for the key.
    */
   static ErrorHandler defaultHandler() {
-    return (key, throwable) -> String.format("{%s}: %s", key, throwable.getMessage());
+    return (key, throwable) -> String.format("{%s}", key);
   }
 }

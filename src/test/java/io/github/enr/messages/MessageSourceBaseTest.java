@@ -155,9 +155,8 @@ class MessageSourceBaseTest {
     messages.put(ENGLISH, en);
     messageSource = builder().build();
 
-    String result = messageSource.msg("bad.template", new Context(ENGLISH), "arg");
-    assertTrue(result.startsWith("{bad.template}:"),
-        "Expected error handler output starting with {bad.template}: but was: " + result);
+    // the technical details are only logged: the message may be shown to the end user
+    assertEquals("{bad.template}", messageSource.msg("bad.template", new Context(ENGLISH), "arg"));
   }
 
   @Test
