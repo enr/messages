@@ -6,6 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +29,7 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ResourceBundleMessageSourceTest {
 
@@ -379,5 +385,26 @@ class ResourceBundleMessageSourceTest {
       logger.removeHandler(handler);
     }
     assertThat(logged).containsExactly("Main bundle 'messages.typo' not found for locale 'en'");
+  }
+
+  @Test
+  void localeCanBeUsedInsteadOfTheContext() {
+    assertEquals("Benvenuto Mario!", messageSource.msg("welcome.message", Locale.ITALIAN, "Mario"));
+    assertEquals("messages italiano", messageSource.msg("test.message.both", Locale.ITALIAN));
+    assertThrows(IllegalArgumentException.class, () -> messageSource.msg("test.foo", (Locale) null));
+  }
+
+  @Test
+  void clearCacheMakesChangesToTheBundlesVisible(@TempDir Path dir) throws IOException {
+    Path bundle = dir.resolve("changing_en.properties");
+    Files.writeString(bundle, "key=before");
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {dir.toUri().toURL()}, null)) {
+      ResourceBundleMessageSource source = ResourceBundleMessageSource.forResource("changing").withClassLoader(loader)
+          .withDefaultLocale(Locale.ENGLISH).build();
+      Files.writeString(bundle, "key=after");
+      assertEquals("before", source.msg("key"));
+      source.clearCache();
+      assertEquals("after", source.msg("key"));
+    }
   }
 }

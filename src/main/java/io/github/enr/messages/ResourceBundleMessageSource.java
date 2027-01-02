@@ -219,7 +219,10 @@ public class ResourceBundleMessageSource extends MessageSourceBase {
     return new BundleChain(found);
   }
 
-  protected void clearCache() {
+  /**
+   * Forgets the loaded bundles: they are read again when needed, so changes to them become visible.
+   */
+  public void clearCache() {
     mainBundleCache.clear();
     fallbackBundleCache.clear();
   }
