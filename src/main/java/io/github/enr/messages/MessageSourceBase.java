@@ -65,6 +65,7 @@ public abstract class MessageSourceBase implements MessageSource {
       MessageFormat mf = new MessageFormat(template, templateContext.getLocale());
       return mf.format(noArgs ? new Object[0] : args);
     } catch (Exception e) {
+      LOG.log(Logger.Level.WARNING, "Error resolving message key '" + key + "' for locale " + context.getLocale(), e);
       return errorHandler.handleError(key, e);
     }
   }

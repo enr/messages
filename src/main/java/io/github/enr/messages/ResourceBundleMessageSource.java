@@ -2,24 +2,25 @@ package io.github.enr.messages;
 
 import java.lang.System.Logger;
 import java.lang.invoke.MethodHandles;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.MissingResourceException;
 import java.util.ResourceBundle;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ResourceBundleMessageSource extends MessageSourceBase {
 
   private static final Logger LOG = System.getLogger(MethodHandles.lookup().lookupClass().getName());
 
-  /**
-   * Avoids the JDK fallback to {@code Locale.getDefault()}: a locale without a bundle must be
-   * reported as missing so that the configured default locale (not the JVM one) is used.
-   */
-  private static final ResourceBundle.Control NO_FALLBACK_CONTROL =
-      ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_DEFAULT);
+  private static final ResourceBundle.Control CONTROL =
+      ResourceBundle.Control.getControl(ResourceBundle.Control.FORMAT_DEFAULT);
+
+  static final int MAX_CACHED_LOCALES = 500;
 
   private static final ResourceBundle MISSING_BUNDLE = new ResourceBundle() {
     @Override
@@ -28,16 +29,18 @@ public class ResourceBundleMessageSource extends MessageSourceBase {
     }
 
     @Override
-    public java.util.Enumeration<String> getKeys() {
-      return java.util.Collections.emptyEnumeration();
+    public Enumeration<String> getKeys() {
+      return Collections.emptyEnumeration();
     }
   };
 
   private final String resource;
 
-  private String fallbackResource;
+  private final String fallbackResource;
 
-  private ClassLoader classLoader;
+  private final ClassLoader classLoader;
+
+  private final Locale defaultLocale;
 
   private final ConcurrentHashMap<Locale, ResourceBundle> mainBundleCache;
   private final ConcurrentHashMap<Locale, ResourceBundle> fallbackBundleCache;
@@ -50,7 +53,10 @@ public class ResourceBundleMessageSource extends MessageSourceBase {
     this.classLoader = builder.classLoader;
     this.mainBundleCache = new ConcurrentHashMap<>();
     this.fallbackBundleCache = new ConcurrentHashMap<>();
-    loadBundlesForLocale(builder.defaultLocale);
+    this.defaultLocale = builder.defaultLocale;
+    // a missing bundle is reported now, not at the first message
+    getMainBundle(defaultLocale);
+    getFallbackBundle(defaultLocale);
   }
 
   public static class Builder {
@@ -120,32 +126,18 @@ public class ResourceBundleMessageSource extends MessageSourceBase {
 
   @Override
   protected String getMessageTemplate(String key, Context context) throws Exception {
-    String template = null;
-    try {
-      ResourceBundle mainBundle = getMainBundle(context);
-      if (mainBundle != null) {
-        template = mainBundle.getString(key);
-      }
-      if (template != null) {
-        return template;
-      }
-    } catch (MissingResourceException ignored) {
-    }
-    try {
-      if (fallbackResource != null) {
-        ResourceBundle fallbackLabels = getFallbackBundle(context);
-        if (fallbackLabels != null) {
-          template = fallbackLabels.getString(key);
-        }
-      }
-      return template;
-    } catch (MissingResourceException ignored) {
-    }
-    return template;
+    String template = getString(getMainBundle(context.getLocale()), key);
+    return template != null ? template : getString(getFallbackBundle(context.getLocale()), key);
+  }
+
+  private static String getString(ResourceBundle bundle, String key) {
+    return bundle != null && bundle.containsKey(key) ? bundle.getString(key) : null;
   }
 
   /**
-   * Retrieves all keys and values from the resource bundle for a given locale.
+   * Retrieves all keys and values from the resource bundles for a given locale. The messages are the
+   * same returned by {@link #msg(String, Context, Object...)}, so those of the default locale are
+   * included if {@link #isUseDefaultLocaleFallback()} is true.
    *
    * @param context The context containing the locale.
    * @return A map with all keys and their corresponding message values.
@@ -156,88 +148,114 @@ public class ResourceBundleMessageSource extends MessageSourceBase {
       throw new IllegalArgumentException("Context must not be null.");
     }
     Map<String, String> messages = new HashMap<>();
-    try {
-      ResourceBundle bundle = getMainBundle(context);
-      if (bundle != null) {
-        Enumeration<String> keys = bundle.getKeys();
-        while (keys.hasMoreElements()) {
-          String key = keys.nextElement();
-          messages.put(key, bundle.getString(key));
-        }
-      }
-    } catch (MissingResourceException ignored) {
-    }
-
-    if (fallbackResource == null) {
-      return messages;
-    }
-    try {
-      ResourceBundle fallbackBundle = getFallbackBundle(context);
-      if (fallbackBundle != null) {
-        Enumeration<String> fallbackKeys = fallbackBundle.getKeys();
-        while (fallbackKeys.hasMoreElements()) {
-          String key = fallbackKeys.nextElement();
-          messages.putIfAbsent(key, fallbackBundle.getString(key));
-        }
-      }
-    } catch (MissingResourceException ignored) {
+    addMissingMessages(messages, context.getLocale());
+    if (isUseDefaultLocaleFallback()) {
+      addMissingMessages(messages, defaultLocale);
     }
     return messages;
   }
 
-  private void loadBundlesForLocale(Locale locale) {
-    try {
-      mainBundleCache.put(locale, loadBundle(resource, locale));
-    } catch (MissingResourceException e) {
-      mainBundleCache.put(locale, MISSING_BUNDLE);
-      LOG.log(Logger.Level.WARNING, "Main bundle not found for locale {0}", locale);
+  private void addMissingMessages(Map<String, String> messages, Locale locale) {
+    addMissingMessages(messages, getMainBundle(locale));
+    addMissingMessages(messages, getFallbackBundle(locale));
+  }
+
+  private static void addMissingMessages(Map<String, String> messages, ResourceBundle bundle) {
+    if (bundle == null) {
+      return;
     }
-    if (fallbackResource != null) {
-      try {
-        fallbackBundleCache.put(locale, loadBundle(fallbackResource, locale));
-      } catch (MissingResourceException e) {
-        fallbackBundleCache.put(locale, MISSING_BUNDLE);
-        LOG.log(Logger.Level.WARNING, "Fallback bundle not found for locale {0}", locale);
-      }
+    for (String key : bundle.keySet()) {
+      messages.putIfAbsent(key, bundle.getString(key));
     }
   }
 
-  private ResourceBundle getMainBundle(Context context) {
-    ResourceBundle cached = mainBundleCache.computeIfAbsent(context.getLocale(), loc -> {
-      try {
-        return loadBundle(resource, loc);
-      } catch (MissingResourceException e) {
-        LOG.log(Logger.Level.WARNING, "Main bundle not found for locale {0}", loc);
-        return MISSING_BUNDLE;
-      }
-    });
-    return cached == MISSING_BUNDLE ? null : cached;
+  private ResourceBundle getMainBundle(Locale locale) {
+    return getBundle(mainBundleCache, "Main", resource, locale);
   }
 
-  private ResourceBundle getFallbackBundle(Context context) {
-    if (fallbackResource == null) {
-      return null;
-    }
-    ResourceBundle cached = fallbackBundleCache.computeIfAbsent(context.getLocale(), loc -> {
-      try {
-        return loadBundle(fallbackResource, loc);
-      } catch (MissingResourceException e) {
-        LOG.log(Logger.Level.WARNING, "Fallback bundle not found for locale {0}", loc);
-        return MISSING_BUNDLE;
-      }
-    });
-    return cached == MISSING_BUNDLE ? null : cached;
+  private ResourceBundle getFallbackBundle(Locale locale) {
+    return fallbackResource == null ? null : getBundle(fallbackBundleCache, "Fallback", fallbackResource, locale);
   }
 
-  private ResourceBundle loadBundle(String res, Locale locale) {
-    if (classLoader != null) {
-      return ResourceBundle.getBundle(res, locale, classLoader, NO_FALLBACK_CONTROL);
+  private ResourceBundle getBundle(ConcurrentHashMap<Locale, ResourceBundle> cache, String type, String name,
+      Locale locale) {
+    ResourceBundle bundle = cache.get(locale);
+    if (bundle == null) {
+      // locales may come from user input: never let them fill the memory
+      if (cache.size() >= MAX_CACHED_LOCALES) {
+        cache.clear();
+      }
+      bundle = cache.computeIfAbsent(locale, loc -> loadBundle(type, name, loc));
     }
-    return ResourceBundle.getBundle(res, locale, NO_FALLBACK_CONTROL);
+    return bundle == MISSING_BUNDLE ? null : bundle;
+  }
+
+  /**
+   * Loads the bundles for the given locale and its parents (e.g. it_IT, it and the base one). It does
+   * not use {@code ResourceBundle.getBundle}, which does not accept a {@code Control} when this
+   * library is a named module and, without it, falls back to the JVM default locale.
+   */
+  private ResourceBundle loadBundle(String type, String name, Locale locale) {
+    ClassLoader loader = classLoader != null ? classLoader : ResourceBundleMessageSource.class.getClassLoader();
+    List<ResourceBundle> found = new ArrayList<>();
+    for (Locale candidate : CONTROL.getCandidateLocales(name, locale)) {
+      for (String format : CONTROL.getFormats(name)) {
+        ResourceBundle bundle = null;
+        try {
+          bundle = CONTROL.newBundle(name, candidate, format, loader, false);
+        } catch (Exception | LinkageError e) {
+          LOG.log(Logger.Level.WARNING, "Error loading bundle '" + name + "' for locale '" + candidate + "'", e);
+        }
+        if (bundle != null) {
+          found.add(bundle);
+          break;
+        }
+      }
+    }
+    if (found.isEmpty()) {
+      LOG.log(Logger.Level.WARNING, "{0} bundle ''{1}'' not found for locale ''{2}''", type, name, locale);
+      return MISSING_BUNDLE;
+    }
+    return new BundleChain(found);
   }
 
   protected void clearCache() {
     mainBundleCache.clear();
     fallbackBundleCache.clear();
+  }
+
+  int cachedLocales() {
+    return mainBundleCache.size();
+  }
+
+  /**
+   * The messages of the bundles with the same name, from the most specific locale to the base one.
+   */
+  private static final class BundleChain extends ResourceBundle {
+
+    private final Map<String, Object> messages = new HashMap<>();
+
+    private BundleChain(List<ResourceBundle> bundles) {
+      for (ResourceBundle bundle : bundles) {
+        for (String key : bundle.keySet()) {
+          messages.putIfAbsent(key, bundle.getObject(key));
+        }
+      }
+    }
+
+    @Override
+    protected Object handleGetObject(String key) {
+      return messages.get(key);
+    }
+
+    @Override
+    public Enumeration<String> getKeys() {
+      return Collections.enumeration(messages.keySet());
+    }
+
+    @Override
+    protected Set<String> handleKeySet() {
+      return messages.keySet();
+    }
   }
 }
