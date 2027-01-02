@@ -37,6 +37,8 @@ ResourceBundleMessageSource source = ResourceBundleMessageSource
 Context context = new Context(Locale.ENGLISH);
 // get message
 String message = source.msg("welcome.message", context, "John");
+// or pass the locale directly
+message = source.msg("welcome.message", Locale.ENGLISH, "John");
 ```
 
 Messages with arguments are formatted with `java.text.MessageFormat`, where an apostrophe must be written as `''`
@@ -50,6 +52,8 @@ A missing bundle and an invalid template are logged as warnings. In both cases `
 `MissingKeyStrategy` or an `ErrorHandler`.
 
 ### Bundles and class loaders
+
+Bundles are loaded once for each locale. Call `source.clearCache()` to read them again.
 
 Bundles are searched with the class loader of the library: use `.withClassLoader(...)` if they are visible only to
 another one.
